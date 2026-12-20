@@ -713,3 +713,28 @@ input[type="range"]::-webkit-slider-runnable-track {
 #adaptive-footer.collapsed #footer-toggle svg {
   transform: rotate(180deg);
 }
+
+#backup:not([hidden]) {
+  display: grid;
+  gap: 0.6rem;
+}
+#backup .sidebar-title {
+  margin: 0;
+}
+#backup input,
+#backup button {
+  min-width: 0;
+  padding: 0.5rem;
+  color: var(--text-highlight);
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+#backup button {
+  cursor: pointer;
+  color: var(--accent-yellow);
+}
+#backup output {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}

@@ -1,0 +1,110 @@
+import { DatabaseSync } from "node:sqlite";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { dirname, extname, resolve } from "node:path";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
+
+const dist = fileURLToPath(new URL("../apps/frontend/dist/", import.meta.url));
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+};
+
+function valid(data) {
+  const { username, config, patterns } = data ?? {};
+  return (
+    typeof username === "string" &&
+    /^[a-zA-Z0-9_-]{1,40}$/.test(username) &&
+    config &&
+    typeof config.language === "string" &&
+    Number.isFinite(config.targetWpm) &&
+    ["reinforced", "sequential"].includes(config.learningMode) &&
+    ["unigram", "bigram", "trigram"].includes(config.currentStage) &&
+    Array.isArray(patterns) &&
+    patterns.every(
+      (p) =>
+        typeof p?.id === "string" &&
+        p.id.length > 0 &&
+        Number.isSafeInteger(p.attempts) &&
+        p.attempts >= 0 &&
+        Number.isFinite(p.ewmaLatency) &&
+        p.ewmaLatency >= 0
+    )
+  );
+}
+
+export function backupServer(filename) {
+  const db = new DatabaseSync(filename);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS snapshots (
+      id INTEGER PRIMARY KEY, username TEXT NOT NULL,
+      saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, payload TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS by_user ON snapshots(username, id);
+    CREATE VIEW IF NOT EXISTS pattern_history AS
+      SELECT s.id AS snapshot_id, username, saved_at,
+        j.value ->> 'id' AS pattern, j.value ->> 'attempts' AS attempts,
+        j.value ->> 'ewmaLatency' AS latency_ms
+      FROM snapshots s, json_each(s.payload, '$.patterns') j;
+  `);
+  const save = db.prepare(`INSERT INTO snapshots(username,payload)
+    SELECT ?, ? WHERE ? IS NOT (SELECT payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1)`);
+  const server = createServer(async (req, res) => {
+    const end = (code) => res.writeHead(code).end();
+    try {
+      const path = new URL(req.url, "http://localhost").pathname;
+      if (path === "/api/backup") {
+        if (req.method !== "POST") return end(405);
+        if (req.headers["content-type"] !== "application/json") return end(415);
+        if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")
+          return end(403);
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 8 * 1024 * 1024) return end(413);
+          chunks.push(chunk);
+        }
+        const data = JSON.parse(Buffer.concat(chunks).toString());
+        if (!valid(data)) return end(400);
+        const { username, config, patterns } = data;
+        const payload = JSON.stringify({ config, patterns });
+        save.run(username, payload, payload, username);
+        return end(204);
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") return end(405);
+      const file = resolve(dist, path === "/" ? "index.html" : decodeURIComponent(path.slice(1)));
+      if (!file.startsWith(dist)) return end(404);
+      const body = await readFile(file);
+      res
+        .writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream" })
+        .end(body);
+    } catch (error) {
+      if (error instanceof SyntaxError || error instanceof URIError) return end(400);
+      if (["ENOENT", "EISDIR", "ENOTDIR"].includes(error.code)) return end(404);
+      console.error(error);
+      end(500);
+    }
+  });
+  return server.on("close", () => db.close());
+}
+
+if (import.meta.main) {
+  const filename = resolve(
+    process.env.RLYTYPE_DB || homedir() + "/.local/share/rlytype/backup.sqlite"
+  );
+  if (filename.startsWith(dist)) throw new Error("Keep the database outside dist");
+  mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
+  const port = Number(process.env.PORT || 4173);
+  backupServer(filename).listen(port, "127.0.0.1", () =>
+    console.log(`http://127.0.0.1:${port} → ${filename}`)
+  );
+}

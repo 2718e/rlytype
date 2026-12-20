@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+import { initBackup } from "./backup";
 import { inject } from "@vercel/analytics";
 import { TypingEngine } from "@rlytype/engine";
 import { BatchRenderer, HeatmapRenderer } from "@rlytype/ui";
@@ -7,7 +9,9 @@ import { OnboardingTour, TourStep } from "./onboarding";
 import { initializeInput } from "./input";
 
 // Initialize Vercel Web Analytics
-inject();
+const backupEnabled = import.meta.env.MODE === "backup";
+if (!backupEnabled) inject();
+else document.querySelector<HTMLFormElement>("#backup")!.hidden = false;
 
 // --- Mobile Check ---
 const isMobile = () => {
@@ -89,7 +93,7 @@ engine.setTargetWpm(targetWpm);
 // Focus hidden input
 const focusInput = (e?: MouseEvent) => {
   if (e?.target instanceof HTMLElement) {
-    if (e.target.closest("select")) {
+    if (e.target.closest("select, #backup")) {
       return;
     }
   }
@@ -342,6 +346,7 @@ const loadLanguage = async (filename: string) => {
 (async () => {
   // Ensure storage is ready before loading config
   await storage.init();
+  if (backupEnabled) initBackup();
 
   const [languages, config] = await Promise.all([
     fetch("/languages.json").then((res) => res.json() as Promise<string[]>),
