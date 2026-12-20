@@ -346,13 +346,13 @@ const loadLanguage = async (filename: string) => {
 (async () => {
   // Ensure storage is ready before loading config
   await storage.init();
-  if (backupEnabled) initBackup();
 
   const [languages, config] = await Promise.all([
     fetch("/languages.json").then((res) => res.json() as Promise<string[]>),
     storage.loadConfig(),
   ]);
 
+  if (backupEnabled) initBackup(config !== null);
   const initialLanguage = config?.language || "english_10k.json";
 
   // Populate select

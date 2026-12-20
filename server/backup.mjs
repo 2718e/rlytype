@@ -18,11 +18,14 @@ const types = {
   ".woff2": "font/woff2",
 };
 
+function validName(username) {
+  return typeof username === "string" && /^[a-zA-Z0-9_-]{1,40}$/.test(username);
+}
+
 function valid(data) {
   const { username, config, patterns } = data ?? {};
   return (
-    typeof username === "string" &&
-    /^[a-zA-Z0-9_-]{1,40}$/.test(username) &&
+    validName(username) &&
     config &&
     typeof config.language === "string" &&
     Number.isFinite(config.targetWpm) &&
@@ -57,11 +60,14 @@ export function backupServer(filename) {
   `);
   const save = db.prepare(`INSERT INTO snapshots(username,payload)
     SELECT ?, ? WHERE ? IS NOT (SELECT payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1)`);
+  const latest = db.prepare(
+    "SELECT saved_at, payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1"
+  );
   const server = createServer(async (req, res) => {
     const end = (code) => res.writeHead(code).end();
     try {
       const path = new URL(req.url, "http://localhost").pathname;
-      if (path === "/api/backup") {
+      if (path === "/api/backup" || path === "/api/restore") {
         if (req.method !== "POST") return end(405);
         if (req.headers["content-type"] !== "application/json") return end(415);
         if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")
@@ -74,6 +80,15 @@ export function backupServer(filename) {
           chunks.push(chunk);
         }
         const data = JSON.parse(Buffer.concat(chunks).toString());
+        if (path === "/api/restore") {
+          if (!validName(data?.username)) return end(400);
+          const row = latest.get(data.username);
+          if (!row) return end(404);
+          const snapshot = JSON.parse(row.payload);
+          if (!valid({ ...snapshot, username: data.username })) return end(422);
+          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          return res.end(JSON.stringify({ savedAt: row.saved_at, ...snapshot }));
+        }
         if (!valid(data)) return end(400);
         const { username, config, patterns } = data;
         const payload = JSON.stringify({ config, patterns });

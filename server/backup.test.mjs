@@ -45,6 +45,28 @@ test("backups survive restart, deduplicate per user and retain pattern history",
   ])
     assert.equal(await post(name, n), 204);
   await new Promise((resolve) => server.close(resolve));
+  const restarted = backupServer(file);
+  await new Promise((resolve) => restarted.listen(0, "127.0.0.1", resolve));
+  t.after(() => restarted.close());
+  const restore = (username) =>
+    fetch("http://127.0.0.1:" + restarted.address().port + "/api/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username }),
+    });
+  assert.equal((await restore("")).status, 400);
+  assert.equal((await restore("missing")).status, 404);
+  for (const [name, attempts] of [
+    ["a", 2],
+    ["b", 1],
+  ]) {
+    const response = await restore(name);
+    assert.equal(response.status, 200);
+    const snapshot = await response.json();
+    assert.ok(snapshot.savedAt);
+    assert.deepEqual(snapshot.config, config);
+    assert.deepEqual(snapshot.patterns, [{ id: "th", attempts, ewmaLatency: 123 }]);
+  }
   const db = new DatabaseSync(file, { readOnly: true });
   const rows = db
     .prepare(

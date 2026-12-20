@@ -1,21 +1,28 @@
 import { storage } from "@rlytype/storage";
 
-export function initBackup() {
+export function initBackup(hasConfig: boolean) {
   const form = document.querySelector<HTMLFormElement>("#backup")!;
   const input = form.querySelector("input")!;
   const status = form.querySelector("output")!;
   const button = form.querySelector("button")!;
+  const restore = form.querySelector<HTMLButtonElement>("#restore")!;
   const key = "rlytype.backupName";
   input.value = localStorage.getItem(key) || "";
   let last = "";
-  let busy = false;
+  function setBusy(value: boolean) {
+    button.disabled = restore.disabled = input.disabled = value;
+  }
 
   async function sync(force = false) {
     const username = input.value;
-    if (busy || !username || !input.validity.valid || username !== localStorage.getItem(key))
+    if (
+      button.disabled ||
+      !username ||
+      !input.validity.valid ||
+      username !== localStorage.getItem(key)
+    )
       return;
-    busy = true;
-    button.disabled = true;
+    setBusy(true);
     try {
       const config = await storage.loadConfig();
       if (!config) return;
@@ -35,10 +42,48 @@ export function initBackup() {
     } catch {
       if (username === input.value) status.value = "Backup failed. Retrying in a minute.";
     } finally {
-      busy = false;
-      button.disabled = false;
+      setBusy(false);
     }
   }
+
+  restore.onclick = async () => {
+    const username = input.value;
+    if (!username || !input.reportValidity()) {
+      status.value = "Enter a backup username.";
+      return;
+    }
+    setBusy(true);
+    status.value = "Finding latest backup…";
+    try {
+      const response = await fetch("/api/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (response.status === 404) {
+        status.value = "No backup found for this name.";
+        return;
+      }
+      if (!response.ok) throw new Error("Restore unavailable");
+      const { savedAt, config, patterns } = await response.json();
+      if (
+        !confirm(
+          `Replace local settings and all pattern statistics with the backup for ${username} ` +
+            `from ${savedAt} UTC (${patterns.length} patterns)? This cannot be undone.`
+        )
+      ) {
+        status.value = "Restore cancelled.";
+        return;
+      }
+      await storage.restoreSnapshot(config, patterns);
+      location.reload();
+    } catch {
+      status.value = "Restore failed. Local data unchanged.";
+    } finally {
+      setBusy(false);
+    }
+  };
 
   input.oninput = () => {
     localStorage.removeItem(key);
@@ -55,7 +100,10 @@ export function initBackup() {
     localStorage.setItem(key, input.value);
     void sync(true);
   };
-  if (input.value) status.value = "Enabled. Checking every minute.";
+  if (input.value && !hasConfig) {
+    localStorage.removeItem(key);
+    status.value = "Local settings missing. Backups paused. Restore before saving.";
+  } else if (input.value) status.value = "Enabled. Checking every minute.";
   setInterval(() => void sync(), 60000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) void sync();
