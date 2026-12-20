@@ -38,6 +38,24 @@ export class StorageEngine {
     });
   }
 
+  async restoreSnapshot(config: UserConfig, patterns: PatternStat[]): Promise<void> {
+    if (!this.db) throw new Error("IndexedDB unavailable");
+    const tx = this.db.transaction([STORE_CONFIG, STORE_PATTERNS], "readwrite");
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      try {
+        tx.objectStore(STORE_CONFIG).put(config, "user_config");
+        const store = tx.objectStore(STORE_PATTERNS);
+        store.clear();
+        for (const pattern of patterns) store.add(pattern);
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    });
+  }
+
   async savePatternStats(stats: PatternStat[]): Promise<void> {
     if (!this.db) return; // Fail silently if no DB (e.g. SSR)
     return new Promise((resolve, reject) => {

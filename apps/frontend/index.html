@@ -104,6 +104,21 @@
           </div>
         </div>
 
+        <form class="sidebar-section" id="backup" hidden>
+          <label class="sidebar-title" for="backup-name">SQLite backup</label>
+          <input
+            id="backup-name"
+            placeholder="Username (optional)"
+            maxlength="40"
+            pattern="[a-zA-Z0-9_\-]+"
+            autocomplete="off"
+            aria-label="Backup username"
+          />
+          <button>Save now</button>
+          <button type="button" id="restore">Restore latest</button>
+          <output>Off. A name labels this browser’s data. It is not a login.</output>
+        </form>
+
         <div class="sidebar-footer">
           <a href="https://github.com/vinayaksodar/rlytype" target="_blank" class="github-link">
             <svg
