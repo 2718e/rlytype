@@ -13,6 +13,14 @@ Enter a username in the sidebar and press **Save now**. Editing the name pauses 
 
 The backup build omits Vercel analytics. Ordinary builds keep their existing behaviour. Each minute and when the tab becomes hidden, the browser checks for changes and uploads settings and cumulative pattern statistics. Closing the tab can interrupt a request. Save manually before leaving and check the confirmation. Failed uploads retry while open. The server ignores consecutive identical snapshots per user. Snapshots are retained indefinitely and can grow large. No raw keystrokes, per-error history or cached dictionaries are included.
 
+## Switching browsers
+
+Press **Save now** before leaving the first browser. In the next browser, use the same server and username and choose **Restore latest**. If the name field is blank after reload, re-enter the same name and press **Save now** to enable automatic uploads.
+
+With backups enabled, the browser checks the snapshot version at startup, when the tab becomes visible and during periodic saves. SQLite also checks the version on each write. If another browser saved different progress, uploads pause and the sidebar offers **Restore latest**. Local practice can continue. To keep unsaved local progress, save it under a new, unused name before restoring. There is no automatic merge.
+
+After upgrading, a browser without a recorded version can reconnect if its data matches the latest snapshot. Different data triggers the same warning. Rebuild the frontend and restart the server together.
+
 ## Restore from SQLite
 
 Close other tabs running the app. Enter the original username and choose **Restore latest** before pressing **Save now**. Check the UTC timestamp and pattern count, then confirm. The app replaces local settings and all pattern statistics in one IndexedDB transaction and reloads. Cached dictionaries are left alone.
@@ -60,10 +68,11 @@ picker.click();
 
 Run `node --test server/backup.test.mjs` to check validation, deduplication and per-user recovery after restart.
 
-With the backup build running against a disposable SQLite file, run the browser test from the repository root. It uses a separate browser context, saves known data, deletes IndexedDB, restores through the sidebar and verifies both stores after reload.
+With the backup build running against a disposable SQLite file, run the browser test from the repository root. It uses a separate browser context, saves known data, deletes IndexedDB, restores through the sidebar and verifies both stores after reload. The second test uses two isolated browsers to check stale saves, conflict warnings and resuming after restore.
 
 ```sh
 agent-browser -s=rly-restore open http://127.0.0.1:4173/
 agent-browser -s=rly-restore run-code --filename="$PWD/server/restore.browser.js"
+agent-browser -s=rly-restore run-code --filename="$PWD/server/switch.browser.js"
 agent-browser -s=rly-restore close
 ```

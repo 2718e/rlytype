@@ -22,13 +22,14 @@ test("backups survive restart, deduplicate per user and retain pattern history",
     currentStage: "bigram",
     learningMode: "reinforced",
   };
-  const post = async (username, attempts) =>
+  const post = async (username, attempts, version) =>
     (
       await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username,
+          version,
           config,
           patterns: [{ id: "th", attempts, ewmaLatency: 123 }],
         }),
@@ -41,9 +42,14 @@ test("backups survive restart, deduplicate per user and retain pattern history",
     ["a", 1],
     ["b", 1],
     ["a", 1],
-    ["a", 2],
   ])
     assert.equal(await post(name, n), 204);
+  assert.equal(await post("a", 2), 409);
+  assert.equal(await post("a", 2, 2), 409);
+  assert.equal(await post("a", 2, 1), 204);
+  assert.equal(await post("a", 2, 1), 204);
+  assert.equal(await post("a", 3, 1), 409);
+  assert.equal(await post("a", 3, -1), 400);
   await new Promise((resolve) => server.close(resolve));
   const restarted = backupServer(file);
   await new Promise((resolve) => restarted.listen(0, "127.0.0.1", resolve));
@@ -64,6 +70,7 @@ test("backups survive restart, deduplicate per user and retain pattern history",
     assert.equal(response.status, 200);
     const snapshot = await response.json();
     assert.ok(snapshot.savedAt);
+    assert.equal(snapshot.version, name === "a" ? 3 : 2);
     assert.deepEqual(snapshot.config, config);
     assert.deepEqual(snapshot.patterns, [{ id: "th", attempts, ewmaLatency: 123 }]);
   }

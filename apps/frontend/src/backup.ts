@@ -8,12 +8,34 @@ export function initBackup(hasConfig: boolean) {
   const restore = form.querySelector<HTMLButtonElement>("#restore")!;
   const key = "rlytype.backupName";
   input.value = localStorage.getItem(key) || "";
+  // Only one local history exists, even when the user changes backup names.
+  const versionKey = "rlytype.backupVersion";
+  if (!hasConfig) localStorage.removeItem(versionKey);
+  let base = localStorage.getItem(versionKey);
   let last = "";
+  let conflict = "";
+
+  function remember(username: string, version: number) {
+    if (!Number.isSafeInteger(version) || version <= 0) throw new Error("Invalid snapshot version");
+    base = username + ":" + version;
+    localStorage.setItem(versionKey, base);
+  }
+
+  function pause(username: string) {
+    conflict = username;
+    status.value =
+      "Server backup differs. Uploads paused. Restore latest or save under a new name.";
+  }
+
+  function versionFor(username: string) {
+    return base?.startsWith(username + ":") ? Number(base.split(":")[1]) : 0;
+  }
+
   function setBusy(value: boolean) {
     button.disabled = restore.disabled = input.disabled = value;
   }
 
-  async function sync(force = false) {
+  async function sync(force = false, checkOnly = false) {
     const username = input.value;
     if (
       button.disabled ||
@@ -22,21 +44,34 @@ export function initBackup(hasConfig: boolean) {
       username !== localStorage.getItem(key)
     )
       return;
+    if (conflict === username) return pause(username);
     setBusy(true);
     try {
-      const config = await storage.loadConfig();
-      if (!config) return;
-      const patterns = await storage.loadAllPatternStats();
+      const version = versionFor(username);
+      const config = checkOnly ? null : await storage.loadConfig();
+      const patterns = config ? await storage.loadAllPatternStats() : [];
       const body = JSON.stringify({ username, config, patterns });
-      if ((!force && body === last) || username !== input.value) return;
+      if (checkOnly || !config || (!force && body === last)) {
+        const response = await fetch("/api/version", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (response.status !== 204) throw new Error("Backup unavailable");
+        if (response.headers.get("X-Snapshot-Version") !== String(version)) pause(username);
+        return;
+      }
       status.value = "Saving…";
       const response = await fetch("/api/backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body,
+        body: JSON.stringify({ username, config, patterns, version }),
         signal: AbortSignal.timeout(15000),
       });
+      if (response.status === 409) return pause(username);
       if (response.status !== 204) throw new Error("Backup unavailable");
+      remember(username, Number(response.headers.get("X-Snapshot-Version")));
       last = body;
       if (username === input.value) status.value = "Saved at " + new Date().toLocaleTimeString();
     } catch {
@@ -66,7 +101,7 @@ export function initBackup(hasConfig: boolean) {
         return;
       }
       if (!response.ok) throw new Error("Restore unavailable");
-      const { savedAt, config, patterns } = await response.json();
+      const { version, savedAt, config, patterns } = await response.json();
       if (
         !confirm(
           `Replace local settings and all pattern statistics with the backup for ${username} ` +
@@ -77,6 +112,7 @@ export function initBackup(hasConfig: boolean) {
         return;
       }
       await storage.restoreSnapshot(config, patterns);
+      remember(username, version);
       location.reload();
     } catch {
       status.value = "Restore failed. Local data unchanged.";
@@ -88,6 +124,7 @@ export function initBackup(hasConfig: boolean) {
   input.oninput = () => {
     localStorage.removeItem(key);
     last = "";
+    conflict = "";
     status.value = "Paused. Save to enable. Clear to disable.";
   };
   form.onsubmit = (event) => {
@@ -103,9 +140,12 @@ export function initBackup(hasConfig: boolean) {
   if (input.value && !hasConfig) {
     localStorage.removeItem(key);
     status.value = "Local settings missing. Backups paused. Restore before saving.";
-  } else if (input.value) status.value = "Enabled. Checking every minute.";
+  } else if (input.value) {
+    status.value = "Enabled. Checking every minute.";
+    void sync(false, !!versionFor(input.value));
+  }
   setInterval(() => void sync(), 60000);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) void sync();
+    void sync(false, !document.hidden);
   });
 }

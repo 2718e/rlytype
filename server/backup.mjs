@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -59,15 +61,17 @@ export function backupServer(filename) {
       FROM snapshots s, json_each(s.payload, '$.patterns') j;
   `);
   const save = db.prepare(`INSERT INTO snapshots(username,payload)
-    SELECT ?, ? WHERE ? IS NOT (SELECT payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1)`);
+    SELECT ?, ? WHERE ? = COALESCE((SELECT MAX(id) FROM snapshots WHERE username=?), 0)
+    AND ? IS NOT (SELECT payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1)`);
   const latest = db.prepare(
-    "SELECT saved_at, payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1"
+    "SELECT id, saved_at, payload FROM snapshots WHERE username=? ORDER BY id DESC LIMIT 1"
   );
+  const version = db.prepare("SELECT MAX(id) AS id FROM snapshots WHERE username=?");
   const server = createServer(async (req, res) => {
     const end = (code) => res.writeHead(code).end();
     try {
       const path = new URL(req.url, "http://localhost").pathname;
-      if (path === "/api/backup" || path === "/api/restore") {
+      if (path === "/api/backup" || path === "/api/restore" || path === "/api/version") {
         if (req.method !== "POST") return end(405);
         if (req.headers["content-type"] !== "application/json") return end(415);
         if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")
@@ -80,19 +84,31 @@ export function backupServer(filename) {
           chunks.push(chunk);
         }
         const data = JSON.parse(Buffer.concat(chunks).toString());
+        if (!validName(data?.username)) return end(400);
+        if (path === "/api/version") {
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("X-Snapshot-Version", version.get(data.username).id ?? 0);
+          return end(204);
+        }
         if (path === "/api/restore") {
-          if (!validName(data?.username)) return end(400);
           const row = latest.get(data.username);
           if (!row) return end(404);
           const snapshot = JSON.parse(row.payload);
           if (!valid({ ...snapshot, username: data.username })) return end(422);
           res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-          return res.end(JSON.stringify({ savedAt: row.saved_at, ...snapshot }));
+          return res.end(JSON.stringify({ version: row.id, savedAt: row.saved_at, ...snapshot }));
         }
         if (!valid(data)) return end(400);
         const { username, config, patterns } = data;
         const payload = JSON.stringify({ config, patterns });
-        save.run(username, payload, payload, username);
+        const base = data.version ?? 0;
+        if (!Number.isSafeInteger(base) || base < 0) return end(400);
+        // Compare and insert in one SQLite statement, even with concurrent writers.
+        const result = save.run(username, payload, base, username, payload, username);
+        const row = result.changes ? null : latest.get(username);
+        // Identical retries are safe even if the previous response was lost.
+        if (!result.changes && row?.payload !== payload) return end(409);
+        res.setHeader("X-Snapshot-Version", row?.id ?? result.lastInsertRowid);
         return end(204);
       }
       if (req.method !== "GET" && req.method !== "HEAD") return end(405);
