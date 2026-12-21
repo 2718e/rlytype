@@ -19,7 +19,7 @@ test("backups survive restart, deduplicate per user and retain pattern history",
   const config = {
     language: "english_10k.json",
     targetWpm: 80,
-    currentStage: "bigram",
+    currentStage: "all",
     learningMode: "reinforced",
   };
   const post = async (username, attempts, version) =>

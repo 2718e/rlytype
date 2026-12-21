@@ -15,7 +15,7 @@ Most typing tutors focus on words or random characters. **RlyType** treats words
 
 1.  **Pattern Tracking:** Every keystroke you make is measured for latency (Inter-Key Stroke Interval).
 2.  **Multi-Layer Attribution:** A single keystroke updates stats for the character (Unigram), the pair (Bigram), and the triplet (Trigram).
-3.  **Real-Time Adaptation:** The engine identifies "bottlenecks"—patterns where your speed is significantly below your target WPM.
+3.  **Real-Time Adaptation:** The engine weighs first-attempt errors, speed, practice history and shorter patterns. See [exercise priority and data schema](docs/exercise-priority.md).
 4.  **Targeted Drilling:** The generator selects words from a local dictionary that specifically contain your weakest patterns.
 
 ## Features
@@ -23,7 +23,7 @@ Most typing tutors focus on words or random characters. **RlyType** treats words
 - **Mastery-Based Progression:** Visual heatmaps and charts show your progress across Unigrams, Bigrams, and Trigrams.
 - **Dynamic Learning Modes:**
   - **Reinforced:** Weighted random selection targeting weaknesses while maintaining overall flow.
-  - **Sequential:** Strict drilling of your absolute weakest patterns first.
+  - **Sequential:** Drills the highest-priority pattern first.
 - **Offline-First:** All statistics and configurations are stored locally in your browser using IndexedDB. No server required.
 - **Performance Focused:** Built with vanilla TypeScript and direct DOM manipulation for zero-latency input processing.
 

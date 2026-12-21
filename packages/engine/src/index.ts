@@ -6,6 +6,10 @@ import {
   updatePatternStat,
   calculateMasteryScore,
   calculateStageMastery,
+  practicePriority,
+  recommendWpm,
+  speedRatio,
+  targetDifficulty,
 } from "@rlytype/core";
 
 const BATCH_SIZE = 10;
@@ -30,10 +34,12 @@ export class TypingEngine {
       sessionTime: 0,
       currentPattern: "",
       topBottleneck: "",
-      stageMastery: { unigram: 0, bigram: 0, trigram: 0 },
+      stageMastery: { all: 0, unigram: 0, bigram: 0, trigram: 0 },
     },
     meta: {
       targetWpm: 80,
+      autoWpm: false,
+      recommendedWpm: null,
       learningMode: "reinforced",
       currentStage: "unigram",
       language: "english_10k.json",
@@ -55,6 +61,8 @@ export class TypingEngine {
   // Timing
   // ------------------------
 
+  private firstAttempts: boolean[] = [];
+  private manualWpm = 80;
   private lastKeyTime = 0;
   private batchKeystrokes = 0;
   private batchErrors = 0;
@@ -76,13 +84,15 @@ export class TypingEngine {
 
     const config = await storage.loadConfig();
     if (config) {
-      this.state.meta.targetWpm = config.targetWpm;
+      this.manualWpm = config.targetWpm;
+      this.state.meta.autoWpm = config.autoWpm ?? false;
       this.state.meta.learningMode = config.learningMode;
       this.state.meta.currentStage = config.currentStage;
       this.state.meta.language = config.language || "english_10k.json";
     }
 
     this.resetTypingState();
+    this.refreshTarget();
     this.updateStageMastery();
     this.generateMoreWords();
     this.state.isLoaded = true;
@@ -101,8 +111,34 @@ export class TypingEngine {
     }
   }
 
+  private refreshTarget() {
+    const letters = this.indexer
+      .getAllPatterns("unigram")
+      .flatMap((id) => this.patternStats.get(id) ?? []);
+    this.state.meta.recommendedWpm = recommendWpm(letters);
+    this.applyTarget();
+  }
+
+  private applyTarget() {
+    const meta = this.state.meta;
+    meta.targetWpm = meta.autoWpm ? (meta.recommendedWpm ?? this.manualWpm) : this.manualWpm;
+  }
+
+  getTargetDifficulty() {
+    return targetDifficulty(this.state.meta.targetWpm, this.state.meta.recommendedWpm);
+  }
+
+  setAutoWpm(enabled: boolean) {
+    this.state.meta.autoWpm = enabled;
+    this.applyTarget();
+    this.saveConfig();
+    this.updateStageMastery();
+    this.notify();
+  }
+
   setTargetWpm(wpm: number) {
-    this.state.meta.targetWpm = wpm;
+    this.manualWpm = wpm;
+    this.applyTarget();
     this.saveConfig();
     if (this.state.isLoaded) {
       this.updateStageMastery(); // Target changed, mastery changes
@@ -139,9 +175,8 @@ export class TypingEngine {
     };
   }
 
-  getPatternHeatmapData() {
+  getPatternHeatmapData(stage = this.state.meta.currentStage) {
     // Return data for all patterns in current stage, even if not yet practiced
-    const stage = this.state.meta.currentStage;
     if (!this.indexer) return [];
 
     const allPatterns = this.indexer.getAllPatterns(stage);
@@ -154,8 +189,25 @@ export class TypingEngine {
         id,
         stat,
         mastery,
+        accuracy: stat.ewmaAccuracy,
+        speed: stat.latencySamples ? speedRatio(stat, targetLatency) : undefined,
       };
     });
+  }
+
+  getPracticeQueue() {
+    const patterns = this.getPatternHeatmapData();
+    if (this.state.meta.learningMode === "sequential") {
+      return patterns.filter((item) => item.id === this.state.stats.currentPattern);
+    }
+    const now = Date.now();
+    const target = this.getTargetLatency();
+    return patterns
+      .map((item) => ({
+        ...item,
+        priority: practicePriority(item.id, this.patternStats, target, now),
+      }))
+      .sort((a, b) => b.priority - a.priority);
   }
 
   private notify() {
@@ -179,6 +231,8 @@ export class TypingEngine {
   }
 
   private resetTypingState() {
+    this.firstAttempts = [];
+    this.lastKeyTime = 0;
     this.state.activeCharIndex = 0;
     this.state.typedSoFar = "";
     this.state.errorBuffer = "";
@@ -206,49 +260,27 @@ export class TypingEngine {
     const allPatterns = this.indexer.getAllPatterns(stage);
     const targetLatency = this.getTargetLatency();
 
-    // Map to candidates with mastery score
-    const candidates = allPatterns.map((id) => {
-      const stat = this.patternStats.get(id) || createInitialStat(id);
-      return {
-        id,
-        mastery: calculateMasteryScore(stat, targetLatency),
-        stat,
-      };
-    });
-
-    if (candidates.length === 0) {
-      // Fallback if indexer is empty? Should not happen if words.json is valid.
-      console.warn("No patterns found for stage:", stage);
-      return "th"; // safe fallback
-    }
-
+    const now = Date.now();
+    const weighted = allPatterns.map((pattern) => ({
+      pattern,
+      weight: practicePriority(pattern, this.patternStats, targetLatency, now),
+    }));
+    if (!weighted.length) return "th";
     if (this.state.meta.learningMode === "sequential") {
-      // 1. Seen but not mastered
-      const seen = candidates.filter((c) => c.mastery > 0 && c.mastery < 100);
-
-      if (seen.length > 0) {
-        const minMastery = Math.min(...seen.map((c) => c.mastery));
-        const weakest = seen.filter((c) => c.mastery === minMastery);
-        return weakest[0].id;
-      }
-
-      // 2. Fallback: unseen patterns
-      const unseen = candidates.filter((c) => c.mastery === 0);
-      if (unseen.length > 0) {
-        return unseen[Math.floor(Math.random() * unseen.length)].id;
-      }
+      return weighted.reduce((best, item) => (item.weight > best.weight ? item : best)).pattern;
     }
 
-    // Reinforced: Weighted Random
-    // Weight = 100 - Mastery (min 1 to allow some chance)
-    const weighted = candidates.map((c) => {
-      return {
-        pattern: c.id,
-        weight: Math.max(5, 100 - c.mastery), // ensure at least small weight
-      };
-    });
-
-    return weightedRandom(weighted) || candidates[0].id;
+    // Large trigram dictionaries would otherwise swamp observed weaknesses.
+    const observed = weighted.filter((item) => this.patternStats.has(item.pattern));
+    const unseen = weighted.filter((item) => !this.patternStats.has(item.pattern));
+    const pool = !observed.length || (unseen.length && Math.random() < 0.2) ? unseen : observed;
+    if (stage === "all") {
+      // Equal average priority gives each length equal total probability.
+      const counts = [0, 0, 0, 0];
+      for (const item of pool) counts[item.pattern.length]++;
+      for (const item of pool) item.weight /= counts[item.pattern.length];
+    }
+    return weightedRandom(pool) || pool[0].pattern;
   }
 
   // ------------------------
@@ -260,6 +292,7 @@ export class TypingEngine {
     console.log(`[Engine] handleKey received: "${keys}" (length: ${keys.length})`);
 
     if (keys === "Backspace") {
+      this.lastKeyTime = 0;
       if (this.state.errorBuffer.length > 0) {
         this.state.errorBuffer = this.state.errorBuffer.slice(0, -1);
       } else if (this.state.activeCharIndex > 0) {
@@ -302,17 +335,14 @@ export class TypingEngine {
       const expected = word[this.state.activeCharIndex];
       this.batchKeystrokes++;
 
-      if (this.state.errorBuffer.length === 0 && key === expected) {
+      const idx = this.state.activeCharIndex;
+      const accepted = this.state.errorBuffer.length === 0 && key === expected;
+      if (!this.state.errorBuffer && idx === this.firstAttempts.length) {
+        this.firstAttempts.push(accepted);
+        this.attributeStats(word, idx, now);
+      }
+      if (accepted) {
         this.state.isError = false;
-
-        if (this.state.activeCharIndex > 0) {
-          const delta = now - this.lastKeyTime;
-          // Ignore very long pauses (distractions)
-          if (delta < 2000) {
-            this.attributeStats(word, this.state.activeCharIndex, delta);
-          }
-        }
-
         this.state.typedSoFar += key;
         this.state.activeCharIndex++;
         this.lastKeyTime = now;
@@ -355,12 +385,11 @@ export class TypingEngine {
 
   private advanceWord() {
     this.state.activeWordIndex++;
-    this.state.activeCharIndex = 0;
-    this.state.typedSoFar = "";
-    this.state.errorBuffer = "";
+    this.resetTypingState();
 
     if (this.state.activeWordIndex >= this.state.words.length) {
       this.finalizeBatchStats();
+      this.refreshTarget();
       this.generateMoreWords();
       this.updateStageMastery();
     }
@@ -370,34 +399,24 @@ export class TypingEngine {
   // Stats attribution
   // ------------------------
 
-  private attributeStats(word: string, idx: number, latency: number) {
-    const char = word[idx];
-    const prev = word[idx - 1];
-
-    this.updateStat(char, latency);
-    this.updateStat(prev + char, latency);
-
-    if (idx > 1) {
-      const prevPrev = word[idx - 2];
-      this.updateStat(prevPrev + prev + char, latency);
+  private attributeStats(word: string, idx: number, now: number) {
+    const latency = this.lastKeyTime ? now - this.lastKeyTime : undefined;
+    const updates: PatternStat[] = [];
+    for (let start = idx; start >= Math.max(0, idx - 2); start--) {
+      const id = word.slice(start, idx + 1).toLowerCase();
+      const correct = this.firstAttempts.slice(start).every(Boolean);
+      const stat = this.patternStats.get(id) ?? createInitialStat(id);
+      const updated = updatePatternStat(stat, correct, latency, now);
+      this.patternStats.set(id, updated);
+      updates.push(updated);
     }
-  }
-
-  private updateStat(pattern: string, latency: number) {
-    let stat = this.patternStats.get(pattern);
-    if (!stat) {
-      stat = createInitialStat(pattern);
-      this.patternStats.set(pattern, stat);
-    }
-
-    const updated = updatePatternStat(stat, latency);
-    this.patternStats.set(pattern, updated);
-    storage.savePatternStats([updated]);
+    storage.savePatternStats(updates);
   }
 
   private saveConfig() {
     storage.saveConfig({
-      targetWpm: this.state.meta.targetWpm,
+      targetWpm: this.manualWpm,
+      autoWpm: this.state.meta.autoWpm,
       learningMode: this.state.meta.learningMode,
       currentStage: this.state.meta.currentStage,
       language: this.state.meta.language,
@@ -408,7 +427,7 @@ export class TypingEngine {
     if (!this.indexer) return;
 
     const targetLatency = this.getTargetLatency();
-    const stages: Stage[] = ["unigram", "bigram", "trigram"];
+    const stages: Stage[] = ["all", "unigram", "bigram", "trigram"];
 
     for (const stage of stages) {
       const patterns = this.indexer.getAllPatterns(stage);
