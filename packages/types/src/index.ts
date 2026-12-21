@@ -1,4 +1,4 @@
-export type Stage = "unigram" | "bigram" | "trigram";
+export type Stage = "all" | "unigram" | "bigram" | "trigram";
 export type LearningMode = "reinforced" | "sequential";
 
 export const BATCH_SIZE = 10;
@@ -7,6 +7,10 @@ export interface PatternStat {
   id: string;
   attempts: number;
   ewmaLatency: number;
+  accuracySamples?: number;
+  ewmaAccuracy?: number;
+  latencySamples?: number;
+  lastPracticedAt?: number;
 }
 
 export interface EngineState {
@@ -26,6 +30,8 @@ export interface EngineState {
   };
   meta: {
     targetWpm: number;
+    autoWpm: boolean;
+    recommendedWpm: number | null;
     learningMode: LearningMode;
     currentStage: Stage;
     language: string;
@@ -35,6 +41,7 @@ export interface EngineState {
 
 export interface UserConfig {
   targetWpm: number;
+  autoWpm?: boolean;
   learningMode: LearningMode;
   currentStage: Stage;
   language: string;

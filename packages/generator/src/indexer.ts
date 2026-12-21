@@ -1,3 +1,4 @@
+import type { Stage } from "@rlytype/types";
 import { extractPatternsForWord } from "@rlytype/core";
 
 export class WordIndexer {
@@ -64,7 +65,8 @@ export class WordIndexer {
     return this.index.get(pattern) || [];
   }
 
-  getAllPatterns(stage: "unigram" | "bigram" | "trigram"): string[] {
+  getAllPatterns(stage: Stage): string[] {
+    if (stage === "all") return Array.from(this.index.keys());
     const len = stage === "unigram" ? 1 : stage === "bigram" ? 2 : 3;
     const out: string[] = [];
     for (const k of this.index.keys()) {

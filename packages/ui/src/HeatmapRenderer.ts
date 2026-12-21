@@ -1,129 +1,82 @@
 export interface HeatmapItem {
   id: string;
-  mastery: number;
+  accuracy?: number;
+  speed?: number;
+}
+
+const labels = ["Accuracy", "Speed", "On target"];
+const colors = ["#fb657a", "#facc45", "#34d399"];
+
+export function progressBand(item: HeatmapItem) {
+  if (item.accuracy === undefined) return -1;
+  if (item.accuracy < 0.98) return 0;
+  return (item.speed ?? 0) < 0.98 ? 1 : 2;
+}
+
+export function progressColor(item: HeatmapItem) {
+  const band = progressBand(item);
+  if (band < 0) return "var(--border-subtle)";
+  if (band === 2) return colors[2];
+  const fraction =
+    band === 0 ? ((item.accuracy ?? 0) - 0.85) / 0.13 : ((item.speed ?? 0) - 0.5) / 0.48;
+  return `color-mix(in srgb, ${colors[band + 1]} ${Math.max(0, fraction) * 100}%, ${colors[band]})`;
 }
 
 export class HeatmapRenderer {
-  private container: HTMLElement;
+  constructor(private container: HTMLElement) {}
 
-  constructor(container: HTMLElement) {
-    this.container = container;
-  }
-
-  // Color Scale: Rose (<80%) -> Yellow (90%) -> Emerald (100%)
-  private getModernColor(mastery: number): string {
-    const t = Math.max(0, Math.min(100, mastery));
-
-    if (t < 80) {
-      // Strictly Rose below 80%
-      return "rgb(244, 63, 94)";
-    } else if (t < 90) {
-      // Rose -> Yellow (80% to 90%)
-      const factor = (t - 80) / 10;
-      const r = Math.round(244 + (234 - 244) * factor);
-      const g = Math.round(63 + (179 - 63) * factor);
-      const b = Math.round(94 + (8 - 94) * factor);
-      return `rgb(${r}, ${g}, ${b})`;
-    } else {
-      // Yellow -> Emerald (90% to 100%)
-      const factor = (t - 90) / 10;
-      const r = Math.round(234 + (16 - 234) * factor);
-      const g = Math.round(179 + (185 - 179) * factor);
-      const b = Math.round(8 + (129 - 8) * factor);
-      return `rgb(${r}, ${g}, ${b})`;
-    }
-  }
-
-  render(patterns: HeatmapItem[], mode: string = "Bigram") {
-    this.container.innerHTML = "";
-    this.container.className = "heatmap-container"; // Reset classes
-
-    if (mode === "Unigram") {
-      this.renderUnigram(patterns);
-    } else if (mode === "Trigram") {
-      this.renderBuckets(patterns, "trigram-view");
-    } else {
-      this.renderBuckets(patterns, "bigram-view");
-    }
-  }
-
-  private renderUnigram(patterns: HeatmapItem[]) {
-    this.container.classList.add("unigram-view");
+  render(letters: HeatmapItem[], pairs: HeatmapItem[], triples: HeatmapItem[]) {
     const grid = document.createElement("div");
-    grid.classList.add("unigram-grid");
-
-    // Dynamic alphabet from patterns
-    // Filter for unigrams just to be safe, though stage="unigram" implies it.
-    const explicitUnigrams = patterns.filter((p) => p.id.length === 1);
-
-    // Sort alphabetically
-    explicitUnigrams.sort((a, b) => a.id.localeCompare(b.id));
-
-    for (const item of explicitUnigrams) {
+    grid.className = "unigram-grid";
+    for (const item of letters.sort((a, b) => a.id.localeCompare(b.id))) {
       const node = document.createElement("div");
-      node.classList.add("unigram-node");
+      node.className = "unigram-node";
       node.textContent = item.id.toUpperCase();
-
-      if (item.mastery > 0) {
-        node.style.backgroundColor = this.getModernColor(item.mastery);
-        node.style.color = "#fff";
+      if (item.accuracy !== undefined) {
+        node.style.backgroundColor = progressColor(item);
+        node.style.color = "#151921";
+        const speed =
+          item.speed === undefined
+            ? "No timing yet"
+            : `${Math.floor(item.speed * 100)}% of target speed`;
+        node.title = `${(item.accuracy * 100).toFixed(1)}% accuracy · ${speed}`;
       }
-
-      grid.appendChild(node);
+      grid.append(node);
     }
-    this.container.appendChild(grid);
-  }
-
-  private renderBuckets(patterns: HeatmapItem[], viewClass: string) {
-    this.container.classList.add(viewClass);
+    this.container.replaceChildren(grid);
     const chart = document.createElement("div");
-    chart.classList.add("mastery-chart");
-
-    // Buckets based on Mastery %
-    const buckets = { "Needs Practice": 0, "Building Speed": 0, Mastered: 0 };
-
-    // Filter out unseen/zero-mastery patterns to prevent "Sea of Red"
-    const activePatterns = patterns.filter((p) => p.mastery > 0);
-
-    activePatterns.forEach((p) => {
-      if (p.mastery >= 95) buckets.Mastered++;
-      else if (p.mastery >= 60) buckets["Building Speed"]++;
-      else buckets["Needs Practice"]++;
+    chart.className = "progress-chart";
+    chart.append(document.createElement("span"));
+    labels.forEach((label, i) => {
+      const heading = document.createElement("span");
+      heading.style.color = colors[i];
+      heading.textContent = label;
+      chart.append(heading);
     });
-
-    const maxVal = Math.max(...Object.values(buckets));
-
-    Object.entries(buckets).forEach(([label, count]) => {
-      const group = document.createElement("div");
-      group.classList.add("chart-bar-group");
-
-      const bar = document.createElement("div");
-      bar.classList.add("chart-bar");
-      // Height relative to max bucket for visual scaling
-      const height = maxVal > 0 ? (count / maxVal) * 100 : 0;
-      bar.style.height = `${Math.max(4, height)}%`; // Min height for visibility
-
-      // Color coding - Using simplified brand scale
-      if (label === "Needs Practice") bar.style.backgroundColor = "rgb(244, 63, 94)"; // --accent-rose
-      if (label === "Building Speed") bar.style.backgroundColor = "rgb(234, 179, 8)"; // --accent-yellow
-      if (label === "Mastered") bar.style.backgroundColor = "rgb(16, 185, 129)"; // --accent-emerald
-
-      const lbl = document.createElement("span");
-      lbl.classList.add("chart-label");
-      lbl.textContent = label;
-
-      const val = document.createElement("span");
-      val.classList.add("chart-value");
-      val.style.fontSize = "0.7rem";
-      val.style.color = "var(--text-muted)";
-      val.textContent = count.toString();
-
-      group.appendChild(val);
-      group.appendChild(bar);
-      group.appendChild(lbl);
-      chart.appendChild(group);
-    });
-
-    this.container.appendChild(chart);
+    for (const [label, items] of [
+      ["Bigrams", pairs],
+      ["Trigrams", triples],
+    ] as const) {
+      const counts = [0, 0, 0];
+      for (const item of items) {
+        const band = progressBand(item);
+        if (band >= 0) counts[band]++;
+      }
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      const name = document.createElement("span");
+      name.textContent = label;
+      chart.append(name);
+      counts.forEach((count, i) => {
+        const cell = document.createElement("div");
+        const track = document.createElement("div");
+        const bar = document.createElement("div");
+        bar.style.background = colors[i];
+        bar.style.width = `${(100 * count) / (total || 1)}%`;
+        track.append(bar);
+        cell.append(track, String(count));
+        chart.append(cell);
+      });
+    }
+    this.container.append(chart);
   }
 }

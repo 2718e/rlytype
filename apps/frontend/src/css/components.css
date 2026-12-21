@@ -71,15 +71,27 @@ input[type="range"] {
   background: transparent;
 }
 
+.target-heading, .auto-target { display:flex; align-items:center; gap:6px; }
+.target-heading { justify-content:space-between; margin-bottom: 10px; }
+.target-heading .sidebar-title { margin:0; }
+.auto-target { font-size:0.8rem; cursor:pointer; accent-color:var(--accent-yellow); }
+#target-hint { font-size: 0.74rem; color:var(--text-muted); margin-top:8px; }
+#target-slider { --dot: var(--accent-yellow); accent-color:var(--dot); }
+#target-slider[data-difficulty="hard"] { --dot:var(--accent-rose); }
+#target-slider[data-difficulty="easy"] { --dot:var(--accent-emerald); }
+#target-slider[data-difficulty="learning"] { --dot:var(--text-muted); }
+#target-slider:disabled::-webkit-slider-thumb,
+#target-slider:disabled::-webkit-slider-runnable-track { cursor:default; }
+
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   height: 16px;
   width: 16px;
   border-radius: 50%;
-  background: var(--accent-yellow);
+  background: var(--dot);
   cursor: pointer;
   margin-top: -6px;
-  box-shadow: 0 0 10px rgba(234, 179, 8, 0.5);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--dot) 45%, transparent);
 }
 
 input[type="range"]::-webkit-slider-runnable-track {
@@ -528,37 +540,19 @@ input[type="range"]::-webkit-slider-runnable-track {
   border-radius: 4px;
 }
 
-/* Mastery Chart (Trigram Placeholder) */
-.mastery-chart {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-around;
-  width: 100%;
-  height: 100%;
-  padding: 1rem 0;
-}
-
-.chart-bar-group {
-  display: flex;
-  flex-direction: column;
+.progress-chart {
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
   align-items: center;
-  gap: 0.5rem;
-  height: 100%;
-  justify-content: flex-end;
-}
-
-.chart-bar {
-  width: 24px;
-  background: var(--border-subtle);
-  border-radius: 4px 4px 0 0;
-  transition: height 0.3s;
-  min-height: 4px;
-}
-
-.chart-label {
-  font-size: 0.7rem;
+  gap: 10px 14px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 16px;
   color: var(--text-muted);
 }
+.progress-chart > div { display: flex; align-items: center; gap: 6px; }
+.progress-chart > div > div { flex: 1; background: var(--border-subtle); }
+.progress-chart div div { height: 6px; border-radius: 4px; }
 
 /* Mastery Queue Badges */
 .status-badge {

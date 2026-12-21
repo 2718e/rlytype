@@ -31,8 +31,9 @@ function valid(data) {
     config &&
     typeof config.language === "string" &&
     Number.isFinite(config.targetWpm) &&
+    (config.autoWpm === undefined || typeof config.autoWpm === "boolean") &&
     ["reinforced", "sequential"].includes(config.learningMode) &&
-    ["unigram", "bigram", "trigram"].includes(config.currentStage) &&
+    ["all", "unigram", "bigram", "trigram"].includes(config.currentStage) &&
     Array.isArray(patterns) &&
     patterns.every(
       (p) =>
@@ -41,7 +42,12 @@ function valid(data) {
         Number.isSafeInteger(p.attempts) &&
         p.attempts >= 0 &&
         Number.isFinite(p.ewmaLatency) &&
-        p.ewmaLatency >= 0
+        p.ewmaLatency >= 0 &&
+        [p.accuracySamples, p.latencySamples, p.lastPracticedAt].every(
+          (n) => n === undefined || (Number.isSafeInteger(n) && n >= 0)
+        ) &&
+        (p.ewmaAccuracy === undefined ||
+          (Number.isFinite(p.ewmaAccuracy) && p.ewmaAccuracy >= 0 && p.ewmaAccuracy <= 1))
     )
   );
 }

@@ -2,7 +2,7 @@
 import { initBackup } from "./backup";
 import { inject } from "@vercel/analytics";
 import { TypingEngine } from "@rlytype/engine";
-import { BatchRenderer, HeatmapRenderer } from "@rlytype/ui";
+import { BatchRenderer, HeatmapRenderer, progressColor } from "@rlytype/ui";
 import { storage } from "@rlytype/storage";
 import { Stage, LearningMode } from "@rlytype/types";
 import { OnboardingTour, TourStep } from "./onboarding";
@@ -83,12 +83,9 @@ let lastTargetWpm = -1;
 let lastStage: Stage | null = null;
 let lastWordIndex = -1;
 let lastLanguage = "";
-let targetWpm = 80; // Default
+const autoTarget = document.querySelector<HTMLInputElement>("#target-auto")!;
+const targetHint = document.getElementById("target-hint")!;
 let isLanguageLoading = false;
-
-// Initialize UI with defaults
-targetSlider.value = targetWpm.toString();
-engine.setTargetWpm(targetWpm);
 
 // Focus hidden input
 const focusInput = (e?: MouseEvent) => {
@@ -142,12 +139,8 @@ strategyOptions.forEach((option) => {
 });
 
 // Target Slider
-targetSlider.addEventListener("input", (e) => {
-  const val = (e.target as HTMLInputElement).value;
-  targetValueDisplay.textContent = val;
-  targetWpm = parseInt(val, 10);
-  engine.setTargetWpm(targetWpm);
-});
+targetSlider.addEventListener("input", () => engine.setTargetWpm(targetSlider.valueAsNumber));
+autoTarget.addEventListener("change", () => engine.setAutoWpm(autoTarget.checked));
 
 // --- Engine Subscription ---
 
@@ -171,12 +164,25 @@ engine.subscribe((state) => {
   statsPatternEl.textContent = state.stats.currentPattern || "--";
   statsAccEl.textContent = state.stats.accuracy + "%";
 
-  // Sync Slider (One-way binding from state to UI to respect loaded config)
-  if (parseInt(targetSlider.value, 10) !== state.meta.targetWpm) {
-    targetSlider.value = state.meta.targetWpm.toString();
-    targetValueDisplay.textContent = state.meta.targetWpm.toString();
-    targetWpm = state.meta.targetWpm; // Sync local var
-  }
+  const { autoWpm, targetWpm, recommendedWpm } = state.meta;
+  const difficulty = engine.getTargetDifficulty();
+  autoTarget.checked = autoWpm;
+  targetSlider.disabled = autoWpm;
+  targetSlider.value = String(targetWpm);
+  targetSlider.dataset.difficulty = difficulty;
+  targetValueDisplay.textContent = String(targetWpm);
+  const descriptions = {
+    hard: "Too hard",
+    easy: "Too easy",
+    balanced: "In range",
+    learning: "Calibrating",
+  };
+  targetHint.textContent =
+    recommendedWpm === null
+      ? "Type more to estimate your pace"
+      : autoWpm
+        ? "Adjusts after each batch"
+        : descriptions[difficulty] + " · Auto " + recommendedWpm + " WPM";
 
   // 3. Update Mastery Widget
   const currentStage = state.meta.currentStage;
@@ -218,12 +224,11 @@ engine.subscribe((state) => {
     state.meta.currentStage !== lastStage ||
     state.meta.language !== lastLanguage
   ) {
-    // Capitalize for renderer
-    const modeCap = currentStage.charAt(0).toUpperCase() + currentStage.slice(1);
-
-    // Engine now returns exactly what we need
-    const heatmapData = engine.getPatternHeatmapData();
-    heatmapRenderer.render(heatmapData, modeCap);
+    heatmapRenderer.render(
+      engine.getPatternHeatmapData("unigram"),
+      engine.getPatternHeatmapData("bigram"),
+      engine.getPatternHeatmapData("trigram")
+    );
 
     lastTargetWpm = state.meta.targetWpm;
     lastStage = state.meta.currentStage;
@@ -241,35 +246,9 @@ engine.subscribe((state) => {
 function updateMasteryQueue() {
   if (!priorityListEl) return;
 
-  // Get data directly from engine
-  const patternMastery = engine.getPatternHeatmapData();
-
-  // 3. Sort by Mastery Ascending (Worst mastery at top)
-  // Logic: Push 0-attempt patterns to the bottom so we focus on active bottlenecks.
-  patternMastery.sort((a, b) => {
-    const aAttempts = a.stat.attempts;
-    const bAttempts = b.stat.attempts;
-
-    if (aAttempts > 0 && bAttempts === 0) return -1;
-    if (aAttempts === 0 && bAttempts > 0) return 1;
-
-    // Both have attempts or both are 0: sort by mastery
-    return a.mastery - b.mastery;
-  });
-
-  // If in Sequential Mode, only show the one being drilled (Top 1)
-  // Accessing private state is hacky in TS but common in JS.
-  // Let's use the UI state we have via subscription or DOM.
-  // Actually, we can check the active class in DOM or just assume the queue logic.
-  // Better: engine exposes state via subscribe. But here we are outside.
-  // We can just check the active strategy element.
-  const isSequential =
-    document.querySelector(".segmented-option.active")?.getAttribute("data-value") === "sequential";
-  const limit = isSequential ? 1 : patternMastery.length;
-
   priorityListEl.innerHTML = "";
 
-  patternMastery.slice(0, limit).forEach((p) => {
+  engine.getPracticeQueue().forEach((p) => {
     const li = document.createElement("li");
     li.classList.add("priority-item");
 
@@ -278,7 +257,7 @@ function updateMasteryQueue() {
     li.innerHTML = `
         <span class="p-pattern">${p.id}</span>
         <div class="p-stats">
-          <div class="p-bar-bg"><div class="p-bar-fill" style="width: ${p.mastery}%"></div></div>
+          <div class="p-bar-bg"><div class="p-bar-fill" style="width: ${p.mastery}%; background: ${progressColor(p)}"></div></div>
           <div style="display: flex; align-items: center;">
             <span style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); min-width: 4ch; text-align: right;">${masteryDisplay}</span>
           </div>
@@ -415,21 +394,21 @@ const tourSteps: TourStep[] = [
     elementId: "mode-selector",
     title: "Learning Stage",
     content:
-      "Switch between ngrams i.e Unigrams (letters), Bigrams (pairs), and Trigrams (triplets) to target different levels of muscle memory.",
+      "Choose letters, pairs or triples to focus practice. All lets any of them become the target for the next batch.",
     position: "bottom",
   },
   {
     elementId: "mastery-widget",
     title: "Overall Mastery",
     content:
-      "What percentage of patterns in the selected ngram type have hit target wpm. Master every pattern to hit 100%!",
+      "What percentage of patterns in the selected ngram type meet the accuracy, practice and speed thresholds. Master every pattern to hit 100%!",
     position: "bottom",
   },
   {
     elementId: "sidebar",
     title: "Command Center",
     content:
-      "Configure your training here. Choose 'Reinforced' to target weaknesses dynamically or 'Sequential' to pick the current weakest and drill it till you hit your target WPM. Set your Target Words per minute to push your limits.",
+      "Configure your training here. Choose 'Reinforced' to target weaknesses dynamically or 'Sequential' to pick the current weakest and drill it till you hit your target WPM. Set a target WPM or enable Auto to adapt it to your typing.",
     position: "right",
   },
   {
@@ -449,14 +428,14 @@ const tourSteps: TourStep[] = [
     elementId: "stats-pill",
     title: "Live Stats",
     content:
-      "Monitor your WPM and Accuracy in real-time. 'Current Pattern' shows exactly which bigram or trigram triggered the current word.",
+      "Monitor your WPM and Accuracy in real-time. 'Current Pattern' shows exactly which pattern triggered the current batch.",
     position: "top",
   },
   {
     elementId: "adaptive-footer",
     title: "Adaptive Insights",
     content:
-      "Open this panel to see your Mastery Queue (which pattern is how far from your target WPM ) and the Adaptive Visualizer.",
+      "See all three stages together. Red means practise accuracy, yellow means build speed and green means both are on target.",
     position: "top",
   },
 ];
