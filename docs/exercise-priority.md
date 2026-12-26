@@ -1,6 +1,8 @@
 # How RlyType chooses exercises
 
-Each ten-word batch targets one pattern in the selected stage. Every word trains all three stages. For example, typing `the` with a mistake on `h` counts as a miss for `h`, `th`, `he` and `the`. Corrections, extra keys while an error is pending and retyping after backspace never count as new attempts at that position. The batch accuracy display still counts keystrokes separately.
+Each ten-word batch targets up to three distinct patterns in the selected stage by default. Choose one to five in the sidebar. The generator takes turns across targets and uses each matching word once before repeating any. A small dictionary or a rare pattern can still require repeats. The dimmed batch is already selected, so results from the active batch first affect the batch after it.
+
+Every word trains all three stages. For example, typing `the` with a mistake on `h` counts as a miss for `h`, `th`, `he` and `the`. Corrections, extra keys while an error is pending and retyping after backspace never count as new attempts at that position. The batch accuracy display still counts keystrokes separately.
 
 ## Stored data
 
@@ -28,7 +30,7 @@ Add the following points, then halve the result for a pair or triple unless both
 - **Speed** adds up to 40 points only at 98% accuracy or higher. The bonus is 40 times the shortfall in speed relative to target WPM. Target interval is `12000 / WPM` milliseconds. Missing timing adds nothing.
 - **Review** adds up to 25 points, rising linearly over seven days since last practice.
 
-Sequential mode picks the highest score. Reinforced mode draws proportionally to scores, choosing unseen patterns for 20% of batches and recorded patterns for 80% when both exist.
+Sequential mode picks the highest-scoring patterns. Reinforced mode draws without replacement, choosing the unseen pool with 20% probability per draw when both pools have candidates. Within a pool, selection is proportional to priority. All applies an additional adjustment for pattern length.
 
 Mastery requires ten accuracy samples, at least 98% smoothed accuracy and at least 98% of target speed when timing exists. Age affects practice priority only. These weights and thresholds are initial heuristics.
 
@@ -44,6 +46,6 @@ In manual mode the slider dot is yellow within 10% of the recommendation (at lea
 
 ## All stages
 
-Unigram, Bigram and Trigram restrict the target to one length. **All** allows any indexed pattern to win the next ten-word batch. Sequential picks the highest raw priority across all lengths. Reinforced first chooses familiar or unseen as usual, then divides each pattern's points by the number of candidates of its length in that pool. With equal average points, letters, pairs and triples each get a third of the draws, regardless of dictionary size.
+Unigram, Bigram and Trigram restrict the targets to one length. **All** can mix lengths in a single batch. Sequential picks the highest raw priorities across all lengths. Reinforced first chooses familiar or unseen as usual, then divides each pattern's points by the number of candidates of its length in that pool. With equal average points, letters, pairs and triples each get a third of the draws, regardless of dictionary size.
 
-The queue shows raw priority order in Reinforced and the active target in Sequential. The percentages on its bars measure mastery. All's overall mastery counts each eligible pattern once, so larger groups contribute more to that percentage.
+The queue shows raw priority order in Reinforced and the active targets in Sequential. The percentages on its bars measure mastery. All's overall mastery counts each eligible pattern once, so larger groups contribute more to that percentage.

@@ -13,7 +13,13 @@ export interface PatternStat {
   lastPracticedAt?: number;
 }
 
+export interface PracticeBatch {
+  words: string[];
+  patterns: string[];
+}
+
 export interface EngineState {
+  nextBatch: PracticeBatch | null;
   words: string[];
   activeWordIndex: number;
   activeCharIndex: number;
@@ -25,11 +31,12 @@ export interface EngineState {
     accuracy: number;
     sessionTime: number;
     topBottleneck: string;
-    currentPattern: string;
+    currentPatterns: string[];
     stageMastery: Record<Stage, number>; // 0-100 percentage
   };
   meta: {
     targetWpm: number;
+    patternsPerBatch: number;
     autoWpm: boolean;
     recommendedWpm: number | null;
     learningMode: LearningMode;
@@ -41,6 +48,7 @@ export interface EngineState {
 
 export interface UserConfig {
   targetWpm: number;
+  patternsPerBatch?: number;
   autoWpm?: boolean;
   learningMode: LearningMode;
   currentStage: Stage;

@@ -43,7 +43,8 @@ if (isMobile()) {
 const sidebar = document.getElementById("sidebar")!;
 const sidebarToggle = document.getElementById("sidebar-toggle")!;
 const targetSlider = document.getElementById("target-slider") as HTMLInputElement;
-const targetValueDisplay = document.getElementById("target-value")!;
+const targetInput = document.querySelector<HTMLInputElement>("#target-value")!;
+const patternCount = document.querySelector<HTMLSelectElement>("#pattern-count")!;
 
 const wordStreamEl = document.getElementById("word-stream")!;
 const statsWpmEl = document.getElementById("stat-wpm")!;
@@ -81,7 +82,7 @@ const heatmapRenderer = new HeatmapRenderer(visualizerContainer);
 // 3. UI State
 let lastTargetWpm = -1;
 let lastStage: Stage | null = null;
-let lastWordIndex = -1;
+let lastWords: string[] = [];
 let lastLanguage = "";
 const autoTarget = document.querySelector<HTMLInputElement>("#target-auto")!;
 const targetHint = document.getElementById("target-hint")!;
@@ -90,7 +91,7 @@ let isLanguageLoading = false;
 // Focus hidden input
 const focusInput = (e?: MouseEvent) => {
   if (e?.target instanceof HTMLElement) {
-    if (e.target.closest("select, #backup")) {
+    if (e.target.closest("select, #target-value, #backup")) {
       return;
     }
   }
@@ -134,11 +135,26 @@ strategyOptions.forEach((option) => {
   option.addEventListener("click", () => {
     const strategy = (option as HTMLElement).dataset.value as LearningMode;
     engine.setLearningMode(strategy);
-    updateMasteryQueue();
   });
 });
 
-// Target Slider
+patternCount.addEventListener("change", () => {
+  engine.setPatternsPerBatch(Number(patternCount.value));
+  focusInput();
+});
+
+targetInput.addEventListener("change", () => {
+  const value = targetInput.valueAsNumber;
+  if (Number.isFinite(value)) {
+    targetSlider.value = String(Math.round(value));
+    engine.setTargetWpm(targetSlider.valueAsNumber);
+  }
+  targetInput.value = targetSlider.value;
+});
+targetInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") focusInput();
+});
+
 targetSlider.addEventListener("input", () => engine.setTargetWpm(targetSlider.valueAsNumber));
 autoTarget.addEventListener("change", () => engine.setAutoWpm(autoTarget.checked));
 
@@ -161,7 +177,7 @@ engine.subscribe((state) => {
   // 2. Update Stats Pill
   const wpm = state.stats.wpm;
   statsWpmEl.textContent = wpm.toString();
-  statsPatternEl.textContent = state.stats.currentPattern || "--";
+  statsPatternEl.textContent = state.stats.currentPatterns.join(" · ") || "--";
   statsAccEl.textContent = state.stats.accuracy + "%";
 
   const { autoWpm, targetWpm, recommendedWpm } = state.meta;
@@ -170,7 +186,9 @@ engine.subscribe((state) => {
   targetSlider.disabled = autoWpm;
   targetSlider.value = String(targetWpm);
   targetSlider.dataset.difficulty = difficulty;
-  targetValueDisplay.textContent = String(targetWpm);
+  patternCount.value = String(state.meta.patternsPerBatch);
+  targetInput.disabled = autoWpm;
+  if (document.activeElement !== targetInput) targetInput.value = String(targetWpm);
   const descriptions = {
     hard: "Too hard",
     easy: "Too easy",
@@ -219,7 +237,7 @@ engine.subscribe((state) => {
 
   // 6. Update Heatmap (When a new batch starts OR when target wpm, stage, or language changes)
   if (
-    (state.activeWordIndex === 0 && lastWordIndex !== 0) ||
+    (state.nextBatch && state.words !== lastWords) ||
     state.meta.targetWpm !== lastTargetWpm ||
     state.meta.currentStage !== lastStage ||
     state.meta.language !== lastLanguage
@@ -230,6 +248,7 @@ engine.subscribe((state) => {
       engine.getPatternHeatmapData("trigram")
     );
 
+    lastWords = state.words;
     lastTargetWpm = state.meta.targetWpm;
     lastStage = state.meta.currentStage;
     lastLanguage = state.meta.language;
@@ -237,9 +256,6 @@ engine.subscribe((state) => {
     // Update Mastery Queue
     updateMasteryQueue();
   }
-
-  // Update tracking for next render
-  lastWordIndex = state.activeWordIndex;
 });
 
 // Mastery Queue Update
@@ -248,13 +264,18 @@ function updateMasteryQueue() {
 
   priorityListEl.innerHTML = "";
 
-  engine.getPracticeQueue().forEach((p) => {
-    const li = document.createElement("li");
-    li.classList.add("priority-item");
+  const queue = engine.getPracticeQueue();
+  let offset = 0;
+  function appendPage() {
+    const page = queue.slice(offset, offset + 50);
+    offset += page.length;
+    page.forEach((p) => {
+      const li = document.createElement("li");
+      li.classList.add("priority-item");
 
-    const masteryDisplay = p.stat.attempts === 0 ? "--" : `${p.mastery}%`;
+      const masteryDisplay = p.stat.attempts === 0 ? "--" : `${p.mastery}%`;
 
-    li.innerHTML = `
+      li.innerHTML = `
         <span class="p-pattern">${p.id}</span>
         <div class="p-stats">
           <div class="p-bar-bg"><div class="p-bar-fill" style="width: ${p.mastery}%; background: ${progressColor(p)}"></div></div>
@@ -264,8 +285,14 @@ function updateMasteryQueue() {
         </div>
     `;
 
-    priorityListEl.appendChild(li);
-  });
+      priorityListEl.appendChild(li);
+    });
+  }
+  appendPage();
+  priorityListEl.onscroll = () => {
+    const { scrollHeight, scrollTop, clientHeight } = priorityListEl;
+    if (offset < queue.length && scrollHeight - scrollTop - clientHeight < 150) appendPage();
+  };
 }
 
 // --- Language Selector ---
@@ -408,7 +435,7 @@ const tourSteps: TourStep[] = [
     elementId: "sidebar",
     title: "Command Center",
     content:
-      "Configure your training here. Choose 'Reinforced' to target weaknesses dynamically or 'Sequential' to pick the current weakest and drill it till you hit your target WPM. Set a target WPM or enable Auto to adapt it to your typing.",
+      "Choose how many patterns to practise together. Reinforced mixes weaker and new patterns. Sequential drills the highest priorities. Enter a target WPM or enable Auto.",
     position: "right",
   },
   {
@@ -421,14 +448,13 @@ const tourSteps: TourStep[] = [
     elementId: "hero-stage",
     title: "The Stage",
     content:
-      "This is where you type.The engine will analyze every keystroke. Initally you may see a lot of repeated words as a random rare pattern may be chosen but more frequent patterns bubble up naturally as you keep practicing.",
+      "Type the brighter words. The dimmed words below are your next batch. Keep typing as they move up.",
     position: "left",
   },
   {
     elementId: "stats-pill",
     title: "Live Stats",
-    content:
-      "Monitor your WPM and Accuracy in real-time. 'Current Pattern' shows exactly which pattern triggered the current batch.",
+    content: "See your last batch’s WPM and accuracy alongside the patterns you’re practising now.",
     position: "top",
   },
   {

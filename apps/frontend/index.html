@@ -88,11 +88,24 @@
           </div>
           <div class="strategy-info">
             <p id="desc-reinforced" class="strategy-desc">
-              Dynamically target weaker patterns more for fastest overall growth.
+              Give weaker patterns more practice while exploring new ones.
             </p>
             <p id="desc-sequential" class="strategy-desc" style="display: none">
-              Pick the current weakest pattern and train till you reach mastery.
+              Drill the patterns with the highest practice priority.
             </p>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="target-heading">
+            <label class="sidebar-title" for="pattern-count">Patterns per batch</label>
+            <select id="pattern-count">
+              <option>1</option>
+              <option>2</option>
+              <option selected>3</option>
+              <option>4</option>
+              <option>5</option>
+            </select>
           </div>
         </div>
 
@@ -103,7 +116,7 @@
           </div>
           <div class="slider-container">
             <input type="range" id="target-slider" aria-describedby="target-hint" min="10" max="200" value="80" />
-            <span class="slider-value" id="target-value">80</span>
+            <input class="slider-value" id="target-value" type="number" min="10" max="200" value="80" aria-label="Target WPM" aria-describedby="target-hint" />
           </div>
           <div id="target-hint"></div>
         </div>
@@ -232,7 +245,7 @@
             </div>
 
             <div class="stat-group">
-              <span class="stat-label">Current Pattern</span>
+              <span class="stat-label">Target patterns</span>
 
               <span class="stat-value" id="stat-pattern">--</span>
             </div>

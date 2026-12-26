@@ -72,6 +72,7 @@ it("uses the combined priority to generate sequential batches", async () => {
   ]);
   const engine = new TypingEngine();
   await engine.init(["aaa", "bbb"]);
+  engine.setPatternsPerBatch(1);
   engine.setLearningMode("sequential");
   engine.subscribe((state) => expect(state.words).toEqual(Array(10).fill("bbb")));
 });
@@ -83,7 +84,7 @@ it("reserves reinforced batches for unseen patterns without drowning out known o
   await engine.init(["aaa", "bbb"]);
   let target = "";
   engine.subscribe((state) => {
-    target = state.stats.currentPattern;
+    target = state.stats.currentPatterns[0];
   });
   expect(target).toBe("b");
   random.mockReturnValue(0.9);
@@ -138,6 +139,7 @@ it.each(["a", "ab", "abc"])("All selects the highest priority across lengths: %s
   const save = vi.spyOn(storage, "saveConfig").mockResolvedValue();
   const engine = new TypingEngine();
   await engine.init(["abc", "abcd", "abce"]);
+  engine.setPatternsPerBatch(1);
   engine.setLearningMode("sequential");
   engine.setStage("all");
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ currentStage: "all" }));
@@ -154,7 +156,7 @@ it("balances reinforced All by length even with many more letters than triples",
   const counts = [0, 0, 0, 0];
   let length = 0;
   engine.subscribe((s) => {
-    length = s.stats.currentPattern.length;
+    length = s.stats.currentPatterns[0].length;
   });
   for (let i = 0; i < 400; i++) {
     random.mockReturnValue((i + 0.5) / 400);
@@ -162,4 +164,62 @@ it("balances reinforced All by length even with many more letters than triples",
     counts[length]++;
   }
   expect(counts.slice(1)).toEqual([200, 100, 100]);
+});
+
+it("rotates distinct targets and exhausts overlapping word pools before repeating", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const engine = new TypingEngine();
+  await engine.init(["ab", "aa", "bb", "ba", "ab"]);
+  engine.setLearningMode("sequential");
+  engine.subscribe(({ words, stats, meta }) => {
+    expect(meta.patternsPerBatch).toBe(3);
+    expect(stats.currentPatterns).toEqual(["a", "b"]);
+    expect(words).toHaveLength(10);
+    expect(new Set(words.slice(0, 4)).size).toBe(4);
+    expect(words.slice(0, 2)).toEqual(["ab", "bb"]);
+  });
+});
+
+it("loads the pattern count and replaces both batches when it changes", async () => {
+  vi.spyOn(storage, "loadConfig").mockResolvedValue({
+    patternsPerBatch: 2,
+    targetWpm: 80,
+    currentStage: "unigram",
+    learningMode: "reinforced",
+    language: "english",
+  });
+  const save = vi.spyOn(storage, "saveConfig").mockResolvedValue();
+  const engine = new TypingEngine();
+  await engine.init(["a", "b", "c", "d", "e"]);
+  let count = 2;
+  engine.subscribe(({ stats, nextBatch }) => {
+    expect(new Set(stats.currentPatterns).size).toBe(count);
+    expect(new Set(nextBatch?.patterns).size).toBe(count);
+  });
+  count = 5;
+  engine.setPatternsPerBatch(count);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ patternsPerBatch: 5 }));
+});
+
+it("promotes the exact preview and accepts more input before the refill", async () => {
+  vi.useFakeTimers();
+  try {
+    const engine = new TypingEngine();
+    await engine.init(Array.from("abcdefghijk"));
+    let state!: import("@rlytype/types").EngineState;
+    engine.subscribe((s) => {
+      state = s;
+    });
+    const preview = state.nextBatch!;
+    engine.handleKey(state.words.join(" ") + " " + preview.words[0]);
+    expect(state.words).toBe(preview.words);
+    expect(state.stats.currentPatterns).toBe(preview.patterns);
+    expect(state.typedSoFar).toBe(preview.words[0]);
+    expect(state.nextBatch).toBeNull();
+    vi.runAllTimers();
+    expect(state.nextBatch?.words).toHaveLength(10);
+    expect(state.typedSoFar).toBe(preview.words[0]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

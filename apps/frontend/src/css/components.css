@@ -198,7 +198,7 @@ input[type="range"]::-webkit-slider-runnable-track {
 #language-selector {
   grid-row: 1;
   align-self: center;
-  margin-bottom: 2rem;
+  margin-bottom: 0;
 
   appearance: none;
   -webkit-appearance: none;
@@ -228,7 +228,7 @@ input[type="range"]::-webkit-slider-runnable-track {
 
 #word-stream {
   font-family: var(--font-mono);
-  font-size: 2.5rem;
+  font-size: clamp(1.1rem, 8cqh, 2.5rem);
   line-height: 1.6;
   width: 95%; /* Wider to minimize squeezing */
   max-width: 1400px;
@@ -243,14 +243,14 @@ input[type="range"]::-webkit-slider-runnable-track {
   align-items: center;
   white-space: nowrap;
   width: 100%;
-  min-height: 5rem; /* Stable vertical space */
+  min-height: 1lh;
 }
 
 /* New BatchRenderer Styles */
 .word {
   display: inline-block;
   margin: 0 0.6rem;
-  margin-bottom: 1rem;
+  margin-bottom: 0;
   color: var(--text-muted);
   position: relative;
   padding-bottom: 4px;
@@ -296,11 +296,10 @@ input[type="range"]::-webkit-slider-runnable-track {
 
 /* Stats Pill */
 #stats-pill {
-  position: absolute;
-  bottom: 2rem;
+  grid-row: 3;
   background: var(--surface-panel);
   border: 1px solid var(--border-subtle);
-  padding: 0.75rem 1.5rem;
+  padding: clamp(0.2rem, 2cqh, 0.75rem) 1.5rem;
   border-radius: 999px;
   display: flex;
   align-items: center;
@@ -731,4 +730,25 @@ input[type="range"]::-webkit-slider-runnable-track {
 #backup output {
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+#pattern-count,
+#target-value {
+  background: var(--bg-main);
+  color: var(--text-highlight);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 5px;
+  width: 4.25rem;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+#target-value:disabled {
+  opacity: 0.55;
+}
+
+.batch-preview {
+  opacity: 0.48;
+  min-height: calc(2lh + 8px);
 }

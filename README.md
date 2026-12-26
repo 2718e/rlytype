@@ -23,7 +23,9 @@ Most typing tutors focus on words or random characters. **RlyType** treats words
 - **Mastery-Based Progression:** Visual heatmaps and charts show your progress across Unigrams, Bigrams, and Trigrams.
 - **Dynamic Learning Modes:**
   - **Reinforced:** Weighted random selection targeting weaknesses while maintaining overall flow.
-  - **Sequential:** Drills the highest-priority pattern first.
+  - **Sequential:** Drills the highest-priority patterns.
+- **Practice settings** let you mix one to five patterns per ten words, enter a target WPM, adjust the slider or enable Auto.
+- **Continuous practice** shows the next ten words below the active batch. Finish the last word and keep typing.
 - **Offline-First:** All statistics and configurations are stored locally in your browser using IndexedDB. No server required.
 - **Performance Focused:** Built with vanilla TypeScript and direct DOM manipulation for zero-latency input processing.
 

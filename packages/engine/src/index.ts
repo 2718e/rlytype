@@ -1,4 +1,11 @@
-import { PatternStat, EngineState, LearningMode, Stage } from "@rlytype/types";
+import {
+  BATCH_SIZE,
+  PracticeBatch,
+  PatternStat,
+  EngineState,
+  LearningMode,
+  Stage,
+} from "@rlytype/types";
 import { WordIndexer, WordGenerator } from "@rlytype/generator";
 import { storage } from "@rlytype/storage";
 import {
@@ -12,7 +19,9 @@ import {
   targetDifficulty,
 } from "@rlytype/core";
 
-const BATCH_SIZE = 10;
+function patternCount(value?: number) {
+  return value && Number.isInteger(value) && value >= 1 && value <= 5 ? value : 3;
+}
 
 type Listener = (state: EngineState) => void;
 
@@ -23,6 +32,7 @@ export class TypingEngine {
 
   private state: EngineState = {
     words: [],
+    nextBatch: null,
     activeWordIndex: 0,
     activeCharIndex: 0,
     typedSoFar: "",
@@ -32,11 +42,12 @@ export class TypingEngine {
       wpm: 0,
       accuracy: 100,
       sessionTime: 0,
-      currentPattern: "",
+      currentPatterns: [],
       topBottleneck: "",
       stageMastery: { all: 0, unigram: 0, bigram: 0, trigram: 0 },
     },
     meta: {
+      patternsPerBatch: 3,
       targetWpm: 80,
       autoWpm: false,
       recommendedWpm: null,
@@ -62,6 +73,7 @@ export class TypingEngine {
   // ------------------------
 
   private firstAttempts: boolean[] = [];
+  private refillTimer?: ReturnType<typeof setTimeout>;
   private manualWpm = 80;
   private lastKeyTime = 0;
   private batchKeystrokes = 0;
@@ -75,6 +87,8 @@ export class TypingEngine {
 
   // Dependency Injection: Pass the word list (or indexer) here
   async init(words: string[]) {
+    clearTimeout(this.refillTimer);
+    this.state.isLoaded = false;
     this.indexer = new WordIndexer(words);
     this.generator = new WordGenerator(this.indexer);
 
@@ -83,6 +97,7 @@ export class TypingEngine {
     loadedStats.forEach((s) => this.patternStats.set(s.id, s));
 
     const config = await storage.loadConfig();
+    this.state.meta.patternsPerBatch = patternCount(config?.patternsPerBatch);
     if (config) {
       this.manualWpm = config.targetWpm;
       this.state.meta.autoWpm = config.autoWpm ?? false;
@@ -94,7 +109,7 @@ export class TypingEngine {
     this.resetTypingState();
     this.refreshTarget();
     this.updateStageMastery();
-    this.generateMoreWords();
+    this.prepareBatches();
     this.state.isLoaded = true;
     this.notify();
   }
@@ -102,6 +117,12 @@ export class TypingEngine {
   // ------------------------
   // Public API
   // ------------------------
+
+  setPatternsPerBatch(count: number) {
+    this.state.meta.patternsPerBatch = patternCount(count);
+    this.saveConfig();
+    if (this.state.isLoaded) this.resetWords();
+  }
 
   setLearningMode(mode: LearningMode) {
     this.state.meta.learningMode = mode;
@@ -198,7 +219,7 @@ export class TypingEngine {
   getPracticeQueue() {
     const patterns = this.getPatternHeatmapData();
     if (this.state.meta.learningMode === "sequential") {
-      return patterns.filter((item) => item.id === this.state.stats.currentPattern);
+      return patterns.filter((item) => this.state.stats.currentPatterns.includes(item.id));
     }
     const now = Date.now();
     const target = this.getTargetLatency();
@@ -225,7 +246,7 @@ export class TypingEngine {
 
     // We do NOT reset session stats here, only batch stats
     if (this.state.isLoaded) {
-      this.generateMoreWords();
+      this.prepareBatches();
     }
     this.notify();
   }
@@ -239,24 +260,29 @@ export class TypingEngine {
     this.state.isError = false;
   }
 
-  private generateMoreWords() {
+  private prepareBatches() {
+    clearTimeout(this.refillTimer);
+    this.activate(this.createBatch());
+    this.state.nextBatch = this.createBatch();
+  }
+
+  private activate(batch: PracticeBatch) {
     this.batchKeystrokes = 0;
     this.batchErrors = 0;
     this.isBatchStarted = false;
     this.batchStartTime = 0;
-
-    const targetPattern = this.selectTargetPattern();
-    this.state.stats.currentPattern = targetPattern;
-
-    const batch = this.generator.generateBatch(targetPattern, BATCH_SIZE);
-    this.state.words = batch;
+    this.state.stats.currentPatterns = batch.patterns;
+    this.state.words = batch.words;
     this.state.activeWordIndex = 0;
   }
 
-  private selectTargetPattern(): string {
-    const stage = this.state.meta.currentStage;
-    if (!this.indexer) return "th";
+  private createBatch(): PracticeBatch {
+    const patterns = this.selectTargetPatterns();
+    return { patterns, words: this.generator.generateBatch(patterns, BATCH_SIZE) };
+  }
 
+  private selectTargetPatterns(): string[] {
+    const { currentStage: stage, patternsPerBatch } = this.state.meta;
     const allPatterns = this.indexer.getAllPatterns(stage);
     const targetLatency = this.getTargetLatency();
 
@@ -265,22 +291,29 @@ export class TypingEngine {
       pattern,
       weight: practicePriority(pattern, this.patternStats, targetLatency, now),
     }));
-    if (!weighted.length) return "th";
+
     if (this.state.meta.learningMode === "sequential") {
-      return weighted.reduce((best, item) => (item.weight > best.weight ? item : best)).pattern;
+      return weighted
+        .sort((a, b) => b.weight - a.weight)
+        .slice(0, patternsPerBatch)
+        .map((item) => item.pattern);
     }
 
     // Large trigram dictionaries would otherwise swamp observed weaknesses.
     const observed = weighted.filter((item) => this.patternStats.has(item.pattern));
     const unseen = weighted.filter((item) => !this.patternStats.has(item.pattern));
-    const pool = !observed.length || (unseen.length && Math.random() < 0.2) ? unseen : observed;
-    if (stage === "all") {
-      // Equal average priority gives each length equal total probability.
+    const targets: string[] = [];
+    while (targets.length < patternsPerBatch && (observed.length || unseen.length)) {
+      const pool = !observed.length || (unseen.length && Math.random() < 0.2) ? unseen : observed;
+      // Balance lengths again after removing each selected target.
       const counts = [0, 0, 0, 0];
-      for (const item of pool) counts[item.pattern.length]++;
-      for (const item of pool) item.weight /= counts[item.pattern.length];
+      if (stage === "all") {
+        for (const item of pool) counts[item.pattern.length]++;
+      }
+      const index = weightedRandom(pool, counts);
+      targets.push(pool.splice(index, 1)[0].pattern);
     }
-    return weightedRandom(pool) || pool[0].pattern;
+    return targets;
   }
 
   // ------------------------
@@ -389,9 +422,16 @@ export class TypingEngine {
 
     if (this.state.activeWordIndex >= this.state.words.length) {
       this.finalizeBatchStats();
-      this.refreshTarget();
-      this.generateMoreWords();
-      this.updateStageMastery();
+      // A single input event can span more than one whole batch.
+      this.activate(this.state.nextBatch ?? this.createBatch());
+      this.state.nextBatch = null;
+      clearTimeout(this.refillTimer);
+      this.refillTimer = setTimeout(() => {
+        this.refreshTarget();
+        this.state.nextBatch = this.createBatch();
+        this.updateStageMastery();
+        this.notify();
+      }, 0);
     }
   }
 
@@ -415,6 +455,7 @@ export class TypingEngine {
 
   private saveConfig() {
     storage.saveConfig({
+      patternsPerBatch: this.state.meta.patternsPerBatch,
       targetWpm: this.manualWpm,
       autoWpm: this.state.meta.autoWpm,
       learningMode: this.state.meta.learningMode,
@@ -448,14 +489,13 @@ export class TypingEngine {
 // Weighted random helper
 // ------------------------
 
-function weightedRandom(items: { pattern: string; weight: number }[]): string | null {
-  const total = items.reduce((s, i) => s + i.weight, 0);
-  if (total <= 0) return null;
-
+function weightedRandom(items: { pattern: string; weight: number }[], counts: number[]) {
+  const weight = (item: (typeof items)[number]) => item.weight / (counts[item.pattern.length] || 1);
+  const total = items.reduce((sum, item) => sum + weight(item), 0);
   let r = Math.random() * total;
-  for (const item of items) {
-    r -= item.weight;
-    if (r <= 0) return item.pattern;
+  for (let i = 0; i < items.length; i++) {
+    r -= weight(items[i]);
+    if (r <= 0) return i;
   }
-  return items[items.length - 1].pattern;
+  return items.length - 1;
 }

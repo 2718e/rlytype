@@ -1,5 +1,6 @@
 export interface RenderState {
   words: string[];
+  nextBatch: { words: string[] } | null;
   activeWordIndex: number;
   activeCharIndex: number;
   typedSoFar: string;
@@ -7,10 +8,35 @@ export interface RenderState {
   isError: boolean;
 }
 export class BatchRenderer {
-  constructor(private container: HTMLElement) {}
+  private active = document.createElement("div");
+  private preview = document.createElement("div");
+  private previewWords?: string[];
+
+  constructor(private container: HTMLElement) {
+    this.preview.className = "batch-preview";
+    this.preview.setAttribute("aria-hidden", "true");
+    new ResizeObserver(() => this.fitLinesAndReveal(this.container)).observe(container);
+  }
 
   render(state: RenderState) {
-    const { words, activeWordIndex, activeCharIndex, typedSoFar, errorBuffer, isError } = state;
+    if (this.active.parentElement !== this.container) {
+      this.container.replaceChildren(this.active, this.preview);
+    }
+    this.renderBatch(this.active, state.words, state);
+    if (this.previewWords !== state.nextBatch?.words) {
+      this.previewWords = state.nextBatch?.words;
+      this.renderBatch(this.preview, this.previewWords ?? []);
+    }
+  }
+
+  private renderBatch(container: HTMLElement, words: string[], state?: RenderState) {
+    const {
+      activeWordIndex = -1,
+      activeCharIndex = 0,
+      typedSoFar = "",
+      errorBuffer = "",
+      isError,
+    } = state ?? {};
 
     // Use a fragment to build the DOM off-screen
     const fragment = document.createDocumentFragment();
@@ -92,15 +118,14 @@ export class BatchRenderer {
     });
 
     // Atomic update of the container
-    this.container.innerHTML = "";
-    this.container.appendChild(fragment);
+    container.replaceChildren(fragment);
 
     // Measure, Scale, and Reveal
-    this.fitLinesAndReveal();
+    this.fitLinesAndReveal(container);
   }
 
-  private fitLinesAndReveal() {
-    const lines = this.container.querySelectorAll(".word-line");
+  private fitLinesAndReveal(container: HTMLElement) {
+    const lines = container.querySelectorAll(".word-line");
     const containerWidth = this.container.clientWidth;
 
     if (containerWidth === 0) return;
